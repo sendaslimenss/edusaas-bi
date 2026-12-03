@@ -2,6 +2,32 @@ import os
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, declarative_base
+from contextvars import ContextVar
+from sqlalchemy import event, text
+
+# Contexte async/thread-safe par requête HTTP
+rls_school_id_ctx: ContextVar[int | None] = ContextVar("rls_school_id_ctx", default=None)
+rls_bypass_ctx: ContextVar[bool] = ContextVar("rls_bypass_ctx", default=False)
+
+
+def set_rls_context(school_id: int | None, bypass: bool = False) -> None:
+    rls_school_id_ctx.set(int(school_id) if school_id is not None else None)
+    rls_bypass_ctx.set(bool(bypass))
+
+
+def reset_rls_context() -> None:
+    rls_school_id_ctx.set(None)
+    rls_bypass_ctx.set(False)
+
+
+def apply_rls_to_session(db) -> None:
+    """Applique immédiatement le contexte RLS sur la transaction SQLAlchemy courante."""
+    sid = rls_school_id_ctx.get()
+    bypass = rls_bypass_ctx.get()
+    sid_str = str(sid) if sid is not None else ""
+    bypass_str = "true" if bypass else "false"
+    db.execute(text("SELECT set_config('app.current_school_id', :sid, true)"), {"sid": sid_str})
+    db.execute(text("SELECT set_config('app.bypass_rls', :byp, true)"), {"byp": bypass_str})
 
 load_dotenv(encoding="utf-8-sig")
 
@@ -43,3 +69,12 @@ def check_db_connection() -> bool:
     with engine.connect() as conn:
         conn.execute(text("SELECT 1"))
     return True
+
+@event.listens_for(SessionLocal, "after_begin")
+def _on_session_begin(session, transaction, connection):
+    sid = rls_school_id_ctx.get()
+    bypass = rls_bypass_ctx.get()
+    sid_str = str(sid) if sid is not None else ""
+    bypass_str = "true" if bypass else "false"
+    connection.execute(text("SELECT set_config('app.current_school_id', :sid, true)"), {"sid": sid_str})
+    connection.execute(text("SELECT set_config('app.bypass_rls', :byp, true)"), {"byp": bypass_str})

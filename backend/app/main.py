@@ -1,3 +1,4 @@
+from app.routers import subscriptions
 import os
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,6 +28,7 @@ app.add_middleware(
 app.include_router(saas.router)
 app.include_router(bi.router)
 app.include_router(onboarding.router)
+app.include_router(subscriptions.router)
 
 
 @app.get("/")

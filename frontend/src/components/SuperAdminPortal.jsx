@@ -56,7 +56,7 @@ export default function SuperAdminPortal({ section, highlightRequestUuid }) {
       const data = res.data;
       const emailNote = data.email_sent
         ? `Email d'activation envoyé à ${reg.admin_email}.`
-        : `Établissement créé, mais alerte email : ${data.email_warning || "vérifiez Resend"}.`;
+        : `Établissement créé, mais alerte email : ${data.email_warning || "vérifiez Gmail API"}.`;
       setFeedback(`${data.message} (Tenant UUID : ${data.tenant_uuid}) — ${emailNote}`);
       await loadAllData();
     } catch (err) {
@@ -175,7 +175,7 @@ const handleResendEmail = async (reg) => {
 
           <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
             <div className="flex items-center justify-between text-xs font-bold uppercase text-slate-500">
-              <span>Emails Resend</span>
+              <span>Emails Gmail API</span>
               <Send size={16} className="text-sky-600" />
             </div>
             <div className="mt-2 text-2xl font-extrabold text-[#041E42]">{stats.emails_sent}</div>
@@ -193,7 +193,7 @@ const handleResendEmail = async (reg) => {
                   Demandes d'Ouverture d'Établissements
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Validez les demandes pour provisionner un tenant isolé et envoyer les accès administrateur via Resend.
+                  Validez les demandes pour provisionner un tenant isolé et envoyer les accès administrateur via Gmail API.
                 </p>
               </div>
 
@@ -350,7 +350,7 @@ const handleResendEmail = async (reg) => {
             <div className="flex items-center gap-2">
               <FileText size={18} className="text-[#041E42]" />
               <h4 className="text-base font-extrabold text-[#041E42]">
-                Journal des Envois Emails (Resend)
+                Journal des Envois Emails (Gmail API)
               </h4>
             </div>
             {emailLogs.length === 0 ? (

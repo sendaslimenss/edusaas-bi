@@ -23,6 +23,31 @@ api.interceptors.response.use(
       localStorage.removeItem("aceda_user");
       window.location.reload();
     }
+    const status = error.response?.status;
+    const detail = error.response?.data?.detail;
+    const errorCode = typeof detail === "object" ? detail?.code : null;
+    const errorMsg =
+      typeof detail === "string"
+        ? detail
+        : detail?.message || "Votre abonnement ou quota n?cessite une mise ? niveau.";
+
+    const isBillingBlock =
+      status === 402 ||
+      (status === 403 &&
+        (errorCode === "QUOTA_EXCEEDED" || errorCode === "FEATURE_NOT_IN_PLAN"));
+
+    if (isBillingBlock && !isAuthLogin) {
+      window.dispatchEvent(
+        new CustomEvent("aceda:billing-redirect", {
+          detail: {
+            status,
+            code: errorCode || (status === 402 ? "SUBSCRIPTION_INACTIVE" : "QUOTA_EXCEEDED"),
+            message: errorMsg,
+          },
+        })
+      );
+    }
+
     return Promise.reject(error);
   }
 );

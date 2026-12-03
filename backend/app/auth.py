@@ -4,7 +4,6 @@ import hashlib
 import secrets
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from typing import List
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -12,7 +11,7 @@ from jose import JWTError, jwt
 from passlib.context import CryptContext
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from app.database import get_db
+from app.database import get_db, apply_rls_to_session, set_rls_context
 
 load_dotenv(encoding="utf-8-sig")
 
@@ -32,6 +31,11 @@ security = HTTPBearer()
 _LOGIN_ATTEMPTS: dict[str, list[float]] = defaultdict(list)
 MAX_LOGIN_ATTEMPTS = 5
 LOGIN_WINDOW_SECONDS = 300
+
+PASSWORD_POLICY_MESSAGE = (
+    "Le mot de passe doit contenir au moins 10 caractères, dont une majuscule, "
+    "une minuscule, un chiffre et un caractère spécial."
+)
 
 
 def check_login_rate_limit(identifier: str) -> None:
@@ -87,6 +91,23 @@ def generate_secure_temp_password(length: int = 16) -> str:
             return pwd
 
 
+def validate_password_policy(plain_password: str) -> str:
+    if (
+        not plain_password
+        or len(plain_password) < 10
+        or len(plain_password) > 128
+        or not any(c.islower() for c in plain_password)
+        or not any(c.isupper() for c in plain_password)
+        or not any(c.isdigit() for c in plain_password)
+        or not any(not c.isalnum() for c in plain_password)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=PASSWORD_POLICY_MESSAGE,
+        )
+    return plain_password
+
+
 def create_access_token(data: dict) -> str:
     to_encode = data.copy()
     now = datetime.now(timezone.utc)
@@ -109,41 +130,58 @@ def get_current_user(
     except JWTError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expirée ou invalide")
 
-    user = db.execute(
-        text("""
-            SELECT u.id,
-                   u.school_id,
-                   u.full_name,
-                   u.email,
-                   u.username,
-                   u.role,
-                   COALESCE(u.is_active, TRUE) AS is_active,
-                   COALESCE(u.must_change_password, FALSE) AS must_change_password,
-                   s.name AS school_name,
-                   s.city AS school_city,
-                   CAST(s.tenant_uuid AS TEXT) AS tenant_uuid,
-                   COALESCE(s.status, 'active') AS school_status
-            FROM users u
-            LEFT JOIN schools s ON u.school_id = s.id
-            WHERE u.id = :uid
-        """),
-        {"uid": int(user_id)},
-    ).mappings().first()
+    # Bypass temporaire uniquement pour résoudre l'identité de l'utilisateur dans la table users protégée par RLS
+    set_rls_context(school_id=None, bypass=True)
+    apply_rls_to_session(db)
 
-    if not user or not user["is_active"]:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Utilisateur introuvable ou désactivé")
+    try:
+        user = db.execute(
+            text("""
+                SELECT u.id,
+                       u.school_id,
+                       u.full_name,
+                       u.email,
+                       u.username,
+                       u.role,
+                       COALESCE(u.is_active, TRUE) AS is_active,
+                       COALESCE(u.must_change_password, FALSE) AS must_change_password,
+                       s.name AS school_name,
+                       s.city AS school_city,
+                       CAST(s.tenant_uuid AS TEXT) AS tenant_uuid,
+                       COALESCE(s.status, 'active') AS school_status
+                FROM users u
+                LEFT JOIN schools s ON u.school_id = s.id
+                WHERE u.id = :uid
+            """),
+            {"uid": int(user_id)},
+        ).mappings().first()
 
-    db_school_id = user["school_id"]
-    if db_school_id is None:
-        if token_school_id is not None or user["role"] != "super_admin":
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Contexte Super Admin invalide")
-    else:
-        if user["school_status"] != "active":
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Établissement suspendu ou inactif")
-        if token_school_id is None or int(token_school_id) != int(db_school_id):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Contexte établissement invalide")
+        if not user or not user["is_active"]:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Utilisateur introuvable ou désactivé")
 
-    return dict(user)
+        db_school_id = user["school_id"]
+        if db_school_id is None:
+            if token_school_id is not None or user["role"] != "super_admin":
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Contexte Super Admin invalide")
+        else:
+            if user["school_status"] != "active":
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Établissement suspendu ou inactif")
+            if token_school_id is None or int(token_school_id) != int(db_school_id):
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Contexte établissement invalide")
+
+        # Verrouillage immédiat du contexte RLS pour le reste de la requête HTTP
+        if user["role"] == "super_admin":
+            set_rls_context(school_id=None, bypass=True)
+        else:
+            set_rls_context(school_id=int(db_school_id), bypass=False)
+        apply_rls_to_session(db)
+
+        return dict(user)
+    except HTTPException:
+        # En cas d'échec d'authentification, réinitialiser immédiatement le bypass RLS (fail-closed)
+        set_rls_context(school_id=None, bypass=False)
+        apply_rls_to_session(db)
+        raise
 
 
 def require_password_changed(current_user: dict = Depends(get_current_user)):

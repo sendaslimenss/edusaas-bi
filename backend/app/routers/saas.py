@@ -1,3 +1,10 @@
+from app.dependencies.subscription import (
+    check_class_quota,
+    check_student_quota,
+    check_teacher_quota,
+    require_active_subscription,
+)
+from app.database import get_db, set_rls_context, apply_rls_to_session
 from datetime import date
 from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -15,6 +22,7 @@ from app.auth import (
     check_login_rate_limit,
     record_login_failure,
     clear_login_failures,
+    validate_password_policy
 )
 
 
@@ -41,24 +49,22 @@ class LoginRequest(BaseModel):
         raw = self.identifier or self.email or self.username or ""
         return raw.strip().lower()
 
-
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(..., min_length=1, max_length=128)
-    new_password: str = Field(..., min_length=8, max_length=128)
+    new_password: str = Field(..., min_length=10, max_length=128)
 
 
 class UserCreate(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=150)
     email: str = Field(..., min_length=5, max_length=255)
-    password: str = Field(..., min_length=6, max_length=128)
+    password: str = Field(..., min_length=10, max_length=128)
     role: Literal["admin", "director", "teacher", "accountant", "parent", "student"]
 
 
 class UserUpdate(BaseModel):
     full_name: Optional[str] = Field(None, min_length=2, max_length=150)
     role: Optional[Literal["admin", "director", "teacher", "accountant", "parent", "student"]] = None
-    password: Optional[str] = Field(None, min_length=6, max_length=128)
-
+    password: Optional[str] = Field(None, min_length=10, max_length=128)
 
 class StudentCreate(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=150)
@@ -155,63 +161,79 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 
     check_login_rate_limit(ident)
 
-    user = db.execute(
-        text("""
-            SELECT u.id,
-                   u.school_id,
-                   u.full_name,
-                   u.email,
-                   u.username,
-                   u.password_hash,
-                   u.role,
-                   COALESCE(u.must_change_password, FALSE) AS must_change_password,
-                   s.name AS school_name,
-                   s.city AS school_city
-            FROM users u
-            LEFT JOIN schools s ON u.school_id = s.id
-            WHERE LOWER(u.email) = :ident
-               OR LOWER(COALESCE(u.username, '')) = :ident
-            ORDER BY CASE WHEN LOWER(u.email) = :ident THEN 0 ELSE 1 END, u.id DESC
-            LIMIT 1
-        """),
-        {"ident": ident},
-    ).mappings().first()
+    # Bypass temporaire uniquement pour rechercher le compte lors de l'authentification
+    set_rls_context(school_id=None, bypass=True)
+    apply_rls_to_session(db)
 
-    if not user or not verify_password(payload.password, user["password_hash"]):
-        record_login_failure(ident)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Identifiants invalides.",
+    try:
+        user = db.execute(
+            text("""
+                SELECT u.id,
+                       u.school_id,
+                       u.full_name,
+                       u.email,
+                       u.username,
+                       u.password_hash,
+                       u.role,
+                       COALESCE(u.is_active, TRUE) AS is_active,
+                       COALESCE(u.must_change_password, FALSE) AS must_change_password,
+                       s.name AS school_name,
+                       s.city AS school_city,
+                       COALESCE(s.status, 'active') AS school_status
+                FROM users u
+                LEFT JOIN schools s ON u.school_id = s.id
+                WHERE LOWER(u.email) = :ident
+                   OR LOWER(COALESCE(u.username, '')) = :ident
+                ORDER BY CASE WHEN LOWER(u.email) = :ident THEN 0 ELSE 1 END, u.id DESC
+                LIMIT 1
+            """),
+            {"ident": ident},
+        ).mappings().first()
+
+        if not user or not user["is_active"] or not verify_password(payload.password, user["password_hash"]):
+            record_login_failure(ident)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Identifiants invalides.",
+            )
+
+        if user["school_id"] is not None and user["school_status"] != "active":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Établissement suspendu ou inactif.",
+            )
+
+        clear_login_failures(ident)
+
+        must_change = bool(user["must_change_password"])
+        access_token = create_access_token(
+            {
+                "sub": str(user["id"]),
+                "school_id": user["school_id"],
+                "role": user["role"],
+            }
         )
 
-    clear_login_failures(ident)
-
-    must_change = bool(user["must_change_password"])
-    access_token = create_access_token(
-        {
-            "sub": str(user["id"]),
-            "school_id": user["school_id"],
-            "role": user["role"],
-        }
-    )
-
-    return {
-        "access_token": access_token,
-        "token_type": "bearer",
-        "must_change_password": must_change,
-        "user": {
-            "id": user["id"],
-            "school_id": user["school_id"],
-            "full_name": user["full_name"],
-            "email": user["email"],
-            "username": user["username"],
-            "role": user["role"],
-            "school_name": user["school_name"],
-            "school_city": user["school_city"],
+        return {
+            "access_token": access_token,
+            "token_type": "bearer",
             "must_change_password": must_change,
-        },
-    }
-
+            "user": {
+                "id": user["id"],
+                "school_id": user["school_id"],
+                "full_name": user["full_name"],
+                "email": user["email"],
+                "username": user["username"],
+                "role": user["role"],
+                "school_name": user["school_name"],
+                "school_city": user["school_city"],
+                "must_change_password": must_change,
+            },
+        }
+    finally:
+        # Toujours réinitialiser le bypass en sortie du login (fail-closed)
+        set_rls_context(school_id=None, bypass=False)
+        apply_rls_to_session(db)
 
 @router.post("/auth/change-password")
 def change_password(
@@ -296,6 +318,9 @@ def create_user(
     current_user: dict = Depends(require_roles(["admin", "director"])),
     db: Session = Depends(get_db),
 ):
+    sub = require_active_subscription(current_user=current_user, db=db)
+    if getattr(payload, 'role', None) == 'teacher':
+        check_teacher_quota(sub=sub, db=db)
     sid = current_user["school_id"]
     clean_email = payload.email.strip().lower()
 
@@ -309,6 +334,7 @@ def create_user(
             detail="Cet email est déjà utilisé.",
         )
 
+    validate_password_policy(payload.password)
     res = db.execute(
         text("""
             INSERT INTO users (school_id, full_name, email, username, password_hash, role, must_change_password)
@@ -328,7 +354,6 @@ def create_user(
 
     return {"message": "Compte créé avec succès", "user": dict(res)}
 
-
 @router.patch("/saas/users/{user_id}")
 def update_user(
     user_id: int,
@@ -338,16 +363,22 @@ def update_user(
 ):
     sid = current_user["school_id"]
     if user_id == current_user["id"] and payload.role and payload.role != current_user["role"]:
-       raise HTTPException(
-          status_code=status.HTTP_400_BAD_REQUEST,
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail="Vous ne pouvez pas modifier votre propre rôle.",
-       )
-    exists = db.execute(
-        text("SELECT id FROM users WHERE id = :uid AND school_id = :sid"),
+        )
+    target = db.execute(
+        text("SELECT id, role, school_id FROM users WHERE id = :uid AND school_id = :sid AND role != 'super_admin'"),
         {"uid": user_id, "sid": sid},
-    ).first()
-    if not exists:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Utilisateur introuvable")
+    ).mappings().first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Utilisateur introuvable dans cet établissement")
+
+    if current_user["role"] == "director" and (target["role"] == "admin" or payload.role == "admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Seul un administrateur d'établissement peut gérer les privilèges administrateur.",
+        )
 
     updates = []
     params = {"uid": user_id, "sid": sid}
@@ -358,11 +389,15 @@ def update_user(
         updates.append("role = :role")
         params["role"] = payload.role
     if payload.password:
+        validate_password_policy(payload.password)
         updates.append("password_hash = :pwd")
         params["pwd"] = hash_password(payload.password)
 
     if updates:
-        db.execute(text(f"UPDATE users SET {', '.join(updates)} WHERE id = :uid AND school_id = :sid"), params)
+        db.execute(
+            text(f"UPDATE users SET {', '.join(updates)} WHERE id = :uid AND school_id = :sid AND role != 'super_admin'"),
+            params,
+        )
         db.commit()
     return {"message": "Utilisateur mis à jour"}
 
@@ -379,8 +414,21 @@ def delete_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Vous ne pouvez pas supprimer votre propre compte connecté.",
         )
+    target = db.execute(
+        text("SELECT id, role FROM users WHERE id = :uid AND school_id = :sid AND role != 'super_admin'"),
+        {"uid": user_id, "sid": sid},
+    ).mappings().first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Utilisateur introuvable")
+
+    if current_user["role"] == "director" and target["role"] == "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Un directeur ne peut pas supprimer un compte administrateur.",
+        )
+
     res = db.execute(
-        text("DELETE FROM users WHERE id = :uid AND school_id = :sid"),
+        text("DELETE FROM users WHERE id = :uid AND school_id = :sid AND role != 'super_admin'"),
         {"uid": user_id, "sid": sid},
     )
     if res.rowcount == 0:
@@ -444,7 +492,7 @@ def get_referentials(current_user: dict = Depends(get_tenant_user), db: Session 
     }
 
 
-@router.post("/saas/classes")
+@router.post("/saas/classes", dependencies=[Depends(check_class_quota)])
 def create_class(
     payload: ClassCreate,
     current_user: dict = Depends(require_roles(["admin", "director"])),
@@ -851,7 +899,7 @@ def list_students(current_user: dict = Depends(get_tenant_user), db: Session = D
     rows = db.execute(text(query), params).mappings().all()
     return [dict(r) for r in rows]
 
-@router.post("/saas/students")
+@router.post("/saas/students", dependencies=[Depends(check_student_quota)])
 def create_student(
     payload: StudentCreate,
     current_user: dict = Depends(require_roles(["admin", "director"])),

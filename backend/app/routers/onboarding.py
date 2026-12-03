@@ -14,9 +14,10 @@ from app.auth import (
     hash_password,
     hash_token,
     require_super_admin,
+    validate_password_policy,
     verify_password,
 )
-from app.database import get_db
+from app.database import get_db, set_rls_context, apply_rls_to_session
 from app.services.email_service import (
     EmailDeliveryError,
     send_school_admin_credentials_email,
@@ -75,19 +76,6 @@ class ChangeInitialPasswordIn(BaseModel):
     new_password: str = Field(..., min_length=10, max_length=128)
 
 
-def _validate_strong_password(pwd: str) -> None:
-    if (
-        len(pwd) < 10
-        or not any(c.islower() for c in pwd)
-        or not any(c.isupper() for c in pwd)
-        or not any(c.isdigit() for c in pwd)
-        or not any(not c.isalnum() for c in pwd)
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Le mot de passe doit contenir au moins 10 caractères, une majuscule, une minuscule, un chiffre et un symbole.",
-        )
-
 
 @router.post("/api/public/school-registrations", status_code=status.HTTP_201_CREATED)
 def register_new_school(payload: SchoolRegistrationIn, db: Session = Depends(get_db)):
@@ -96,99 +84,106 @@ def register_new_school(payload: SchoolRegistrationIn, db: Session = Depends(get
     admin_email = payload.admin_email.strip().lower()
     username = payload.requested_username.strip().lower()
 
-    # Vérification des doublons dans les établissements existants
-    existing_school = db.execute(
-        text("SELECT id FROM schools WHERE LOWER(TRIM(name)) = :n OR LOWER(TRIM(COALESCE(email, ''))) = :e"),
-        {"n": school_name.lower(), "e": school_email},
-    ).first()
-    if existing_school:
-        raise HTTPException(status_code=409, detail="Un établissement avec ce nom ou cet email existe déjà.")
-
-    # Vérification des doublons dans les utilisateurs existants
-    existing_user = db.execute(
-        text("SELECT id FROM users WHERE LOWER(TRIM(COALESCE(username, ''))) = :u OR LOWER(TRIM(email)) = :ae"),
-        {"u": username, "ae": admin_email},
-    ).first()
-    if existing_user:
-        raise HTTPException(status_code=409, detail="Ce nom d'utilisateur ou cet email administrateur est déjà utilisé.")
-
-    # Vérification des demandes en cours ou déjà approuvées
-    existing_req = db.execute(
-        text("""
-            SELECT id FROM school_registration_requests
-            WHERE status IN ('PENDING', 'APPROVED')
-              AND (
-                  LOWER(TRIM(school_name)) = :n
-                  OR LOWER(TRIM(school_email)) = :e
-                  OR LOWER(TRIM(requested_username)) = :u
-                  OR LOWER(TRIM(admin_email)) = :ae
-              )
-        """),
-        {"n": school_name.lower(), "e": school_email, "u": username, "ae": admin_email},
-    ).first()
-    if existing_req:
-        raise HTTPException(
-            status_code=409,
-            detail="Une demande est déjà en cours de traitement ou approuvée pour cet établissement ou cet identifiant.",
-        )
+    # Bypass temporaire uniquement pour vérifier l'unicité globale sur schools et users
+    set_rls_context(school_id=None, bypass=True)
+    apply_rls_to_session(db)
 
     try:
-        row = db.execute(
+        # Vérification des doublons dans les établissements existants
+        existing_school = db.execute(
+            text("SELECT id FROM schools WHERE LOWER(TRIM(name)) = :n OR LOWER(TRIM(COALESCE(email, ''))) = :e"),
+            {"n": school_name.lower(), "e": school_email},
+        ).first()
+        if existing_school:
+            raise HTTPException(status_code=409, detail="Un établissement avec ce nom ou cet email existe déjà.")
+
+        # Vérification des doublons dans les utilisateurs existants
+        existing_user = db.execute(
+            text("SELECT id FROM users WHERE LOWER(TRIM(COALESCE(username, ''))) = :u OR LOWER(TRIM(email)) = :ae"),
+            {"u": username, "ae": admin_email},
+        ).first()
+        if existing_user:
+            raise HTTPException(status_code=409, detail="Ce nom d'utilisateur ou cet email administrateur est déjà utilisé.")
+
+        # Vérification des demandes en cours ou déjà approuvées
+        existing_req = db.execute(
             text("""
-                INSERT INTO school_registration_requests (
-                    school_name, school_email, school_phone, country, city, address,
-                    admin_full_name, admin_email, admin_phone, requested_username, status
-                )
-                VALUES (
-                    :sname, :semail, :sphone, :country, :city, :addr,
-                    :aname, :aemail, :aphone, :uname, 'PENDING'
-                )
-                RETURNING id, CAST(request_uuid AS TEXT) AS request_uuid, school_name, school_email,
-                          school_phone, country, city, address, admin_full_name, admin_email,
-                          admin_phone, requested_username, status, created_at
+                SELECT id FROM school_registration_requests
+                WHERE status IN ('PENDING', 'APPROVED')
+                  AND (
+                      LOWER(TRIM(school_name)) = :n
+                      OR LOWER(TRIM(school_email)) = :e
+                      OR LOWER(TRIM(requested_username)) = :u
+                      OR LOWER(TRIM(admin_email)) = :ae
+                  )
             """),
-            {
-                "sname": school_name,
-                "semail": school_email,
-                "sphone": payload.school_phone,
-                "country": payload.country.strip(),
-                "city": payload.city.strip(),
-                "addr": payload.address.strip(),
-                "aname": payload.admin_full_name.strip(),
-                "aemail": admin_email,
-                "aphone": payload.admin_phone,
-                "uname": username,
-            },
-        ).mappings().first()
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Une demande d'inscription est déjà enregistrée pour cet établissement ou ce nom d'utilisateur.",
-        )
+            {"n": school_name.lower(), "e": school_email, "u": username, "ae": admin_email},
+        ).first()
+        if existing_req:
+            raise HTTPException(
+                status_code=409,
+                detail="Une demande est déjà en cours de traitement ou approuvée pour cet établissement ou cet identifiant.",
+            )
 
-    reg_dict = dict(row)
+        try:
+            row = db.execute(
+                text("""
+                    INSERT INTO school_registration_requests (
+                        school_name, school_email, school_phone, country, city, address,
+                        admin_full_name, admin_email, admin_phone, requested_username, status
+                    )
+                    VALUES (
+                        :sname, :semail, :sphone, :country, :city, :addr,
+                        :aname, :aemail, :aphone, :uname, 'PENDING'
+                    )
+                    RETURNING id, CAST(request_uuid AS TEXT) AS request_uuid, school_name, school_email,
+                              school_phone, country, city, address, admin_full_name, admin_email,
+                              admin_phone, requested_username, status, created_at
+                """),
+                {
+                    "sname": school_name,
+                    "semail": school_email,
+                    "sphone": payload.school_phone,
+                    "country": payload.country.strip(),
+                    "city": payload.city.strip(),
+                    "addr": payload.address.strip(),
+                    "aname": payload.admin_full_name.strip(),
+                    "aemail": admin_email,
+                    "aphone": payload.admin_phone,
+                    "uname": username,
+                },
+            ).mappings().first()
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Une demande d'inscription est déjà enregistrée pour cet établissement ou ce nom d'utilisateur.",
+            )
 
-    # Notification Resend non bloquante : une erreur email ne supprime jamais la demande enregistrée
-    email_sent = True
-    email_message_id = None
-    email_warning = None
-    try:
-        email_message_id = send_super_admin_registration_alert(db, reg_dict)
-    except EmailDeliveryError as exc:
-        email_sent = False
-        email_warning = str(exc)
+        reg_dict = dict(row)
 
-    return {
-        "message": "Votre demande d'inscription a été enregistrée avec le statut PENDING. Elle sera examinée par le Super Administrateur.",
-        "request_id": reg_dict["id"],
-        "request_uuid": reg_dict["request_uuid"],
-        "status": "PENDING",
-        "email_sent": email_sent,
-        "email_message_id": email_message_id,
-        "email_warning": email_warning,
-    }
+        email_sent = True
+        email_message_id = None
+        email_warning = None
+        try:
+            email_message_id = send_super_admin_registration_alert(db, reg_dict)
+        except EmailDeliveryError as exc:
+            email_sent = False
+            email_warning = str(exc)
+
+        return {
+            "message": "Votre demande d'inscription a été enregistrée avec le statut PENDING. Elle sera examinée par le Super Administrateur.",
+            "request_id": reg_dict["id"],
+            "request_uuid": reg_dict["request_uuid"],
+            "status": "PENDING",
+            "email_sent": email_sent,
+            "email_message_id": email_message_id,
+            "email_warning": email_warning,
+        }
+    finally:
+        set_rls_context(school_id=None, bypass=False)
+        apply_rls_to_session(db)
 
 
 @router.get("/api/super-admin/stats")
@@ -271,6 +266,32 @@ def list_email_logs(
         """)
     ).mappings().all()
     return [dict(r) for r in rows]
+
+
+
+def _provision_default_trial_subscription(db: Session, school_id: int) -> None:
+    """Cr?e automatiquement un abonnement d'essai Pro (30 jours) pour un nouvel ?tablissement."""
+    db.execute(
+        text("""
+            INSERT INTO school_subscriptions (
+                school_id, plan_id, status, billing_cycle,
+                current_period_start, current_period_end, trial_ends_at
+            )
+            SELECT
+                :sid,
+                id,
+                'trialing',
+                'monthly',
+                NOW(),
+                NOW() + INTERVAL '30 days',
+                NOW() + INTERVAL '30 days'
+            FROM subscription_plans
+            WHERE code = 'pro'
+            LIMIT 1
+            ON CONFLICT (school_id) DO NOTHING
+        """),
+        {"sid": school_id},
+    )
 
 
 @router.post("/api/super-admin/registrations/{request_id}/approve")
@@ -376,6 +397,7 @@ def approve_school_registration(
             {"sid": new_school_id, "reviewer": current_user["id"], "rid": request_id},
         )
 
+        _provision_default_trial_subscription(db, new_school_id)
         db.commit()
     except HTTPException:
         raise
@@ -459,55 +481,62 @@ def reject_school_registration(
 
 @router.post("/api/auth/activate-account")
 def activate_account_with_token(payload: ActivateAccountIn, db: Session = Depends(get_db)):
-    _validate_strong_password(payload.new_password)
+    validate_password_policy(payload.new_password)
     thash = hash_token(payload.token)
 
-    tok = db.execute(
-        text("""
-            SELECT t.id AS token_id, t.user_id, t.expires_at, t.used_at,
-                   u.school_id, u.full_name, u.email, u.username, u.role,
-                   s.name AS school_name, s.city AS school_city
-            FROM account_activation_tokens t
-            JOIN users u ON t.user_id = u.id
-            LEFT JOIN schools s ON u.school_id = s.id
-            WHERE t.token_hash = :thash
-            FOR UPDATE OF t
-        """),
-        {"thash": thash},
-    ).mappings().first()
+    # Bypass temporaire requis pour joindre account_activation_tokens -> users -> schools
+    set_rls_context(school_id=None, bypass=True)
+    apply_rls_to_session(db)
 
-    if not tok or tok["used_at"] is not None or tok["expires_at"] < datetime.now(timezone.utc):
-        db.rollback()
-        raise HTTPException(status_code=400, detail="Lien d'activation invalide, expiré ou déjà utilisé.")
+    try:
+        tok = db.execute(
+            text("""
+                SELECT t.id AS token_id, t.user_id, t.expires_at, t.used_at,
+                       u.school_id, u.full_name, u.email, u.username, u.role,
+                       s.name AS school_name, s.city AS school_city
+                FROM account_activation_tokens t
+                JOIN users u ON t.user_id = u.id
+                LEFT JOIN schools s ON u.school_id = s.id
+                WHERE t.token_hash = :thash
+                FOR UPDATE OF t
+            """),
+            {"thash": thash},
+        ).mappings().first()
 
-    db.execute(
-        text("UPDATE users SET password_hash = :phash, must_change_password = FALSE WHERE id = :uid"),
-        {"phash": hash_password(payload.new_password), "uid": tok["user_id"]},
-    )
-    db.execute(
-        text("UPDATE account_activation_tokens SET used_at = NOW() WHERE id = :tid"),
-        {"tid": tok["token_id"]},
-    )
-    db.commit()
+        if not tok or tok["used_at"] is not None or tok["expires_at"] < datetime.now(timezone.utc):
+            db.rollback()
+            raise HTTPException(status_code=400, detail="Lien d'activation invalide, expiré ou déjà utilisé.")
 
-    access_token = create_access_token({"sub": str(tok["user_id"]), "school_id": tok["school_id"], "role": tok["role"]})
-    return {
-        "access_token": access_token,
-        "token_type": "bearer",
-        "must_change_password": False,
-        "user": {
-            "id": tok["user_id"],
-            "school_id": tok["school_id"],
-            "full_name": tok["full_name"],
-            "email": tok["email"],
-            "username": tok["username"],
-            "role": tok["role"],
-            "school_name": tok["school_name"],
-            "school_city": tok["school_city"],
+        db.execute(
+            text("UPDATE users SET password_hash = :phash, must_change_password = FALSE WHERE id = :uid"),
+            {"phash": hash_password(payload.new_password), "uid": tok["user_id"]},
+        )
+        db.execute(
+            text("UPDATE account_activation_tokens SET used_at = NOW() WHERE id = :tid"),
+            {"tid": tok["token_id"]},
+        )
+        db.commit()
+
+        access_token = create_access_token({"sub": str(tok["user_id"]), "school_id": tok["school_id"], "role": tok["role"]})
+        return {
+            "access_token": access_token,
+            "token_type": "bearer",
             "must_change_password": False,
-        },
-    }
-
+            "user": {
+                "id": tok["user_id"],
+                "school_id": tok["school_id"],
+                "full_name": tok["full_name"],
+                "email": tok["email"],
+                "username": tok["username"],
+                "role": tok["role"],
+                "school_name": tok["school_name"],
+                "school_city": tok["school_city"],
+                "must_change_password": False,
+            },
+        }
+    finally:
+        set_rls_context(school_id=None, bypass=False)
+        apply_rls_to_session(db)
 
 @router.post("/api/auth/change-initial-password")
 def change_initial_password(
@@ -515,7 +544,7 @@ def change_initial_password(
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _validate_strong_password(payload.new_password)
+    validate_password_policy(payload.new_password)
     row = db.execute(
         text("SELECT password_hash FROM users WHERE id = :uid"),
         {"uid": current_user["id"]},
@@ -532,7 +561,7 @@ def change_initial_password(
         {"phash": hash_password(payload.new_password), "uid": current_user["id"]},
     )
     db.commit()
-    return {"message": "Mot de passe mis à jour avec succès.", "must_change_password": False}
+    return {"message": "Mot de passe mis à jour avec succès.", "must_change_password": False} 
 @router.post("/api/super-admin/schools", status_code=status.HTTP_201_CREATED)
 def create_school_directly_by_super_admin(
     payload: DirectSchoolCreateIn,
@@ -655,6 +684,7 @@ def create_school_directly_by_super_admin(
             },
         ).scalar()
 
+        _provision_default_trial_subscription(db, new_school_id)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -745,7 +775,7 @@ def resend_school_admin_welcome_email(
             allow_resend_duplicate=True,
         )
     except EmailDeliveryError as exc:
-        raise HTTPException(status_code=502, detail=f"Échec de renvoi Gmail SMTP : {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"Échec de renvoi Gmail API : {exc}") from exc
 
     return {
         "message": f"Email d'activation renvoyé à {row['admin_email']}.",

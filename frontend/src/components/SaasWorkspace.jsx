@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import {
   CheckCircle, AlertCircle, Send, FileText, PlusCircle, Search, Award,
   Clock, CreditCard, UserCheck, Printer, Trash2, Calendar, Layers,
-  UserCog, UserPlus, Edit3
+  UserCog, UserPlus, Edit3, BookOpen
 } from "lucide-react";
 import api from "../api";
 import SuperAdminPortal from "./SuperAdminPortal";
@@ -458,6 +458,23 @@ export default function SaasWorkspace({ section, user, highlightRequestUuid}) {
       notifyError(err);
     }
   };
+
+const handleChangeUserRole = async (uid, newRole) => {
+  if (uid === user.id) {
+    setErrorMsg("Vous ne pouvez pas modifier votre propre rôle.");
+    return;
+  }
+  if (!window.confirm(`Confirmer le changement de rôle vers "${ROLE_LABELS[newRole] || newRole}" ?`)) {
+    return;
+  }
+  try {
+    await api.patch(`/api/saas/users/${uid}`, { role: newRole });
+    notifySuccess("Rôle utilisateur mis à jour avec succès !");
+    loadUsers();
+  } catch (err) {
+    notifyError(err, "Impossible de modifier le rôle.");
+  }
+};
 
   const handleSaveUserEdit = async (uid) => {
     try {
@@ -1209,7 +1226,7 @@ export default function SaasWorkspace({ section, user, highlightRequestUuid}) {
       {/* ====================================================================== */}
       {/* SECTION 4 : CLASSES, SALLES, MATIÈRES & ENSEIGNANTS (CRUD)             */}
       {/* ====================================================================== */}
-      {section === "academic" && (
+      {section === "academics" && (
         <div className="space-y-6">
           <div className="grid lg:grid-cols-2 gap-6">
             {/* CRUD Classes & Salles */}
@@ -1431,45 +1448,55 @@ export default function SaasWorkspace({ section, user, highlightRequestUuid}) {
       {/* ====================================================================== */}
       {section === "payments" && (
         <div className="space-y-6">
-          <form onSubmit={handleCreatePayment} className="bg-white/95 p-5 rounded-2xl border border-amber-400/40 shadow-sm grid sm:grid-cols-5 gap-3 items-end">
-            <div>
-              <label className="block text-xs font-bold text-[#041E42] mb-1">Élève</label>
-              <select
-                value={paymentForm.student_id}
-                onChange={(e) => setPaymentForm({ ...paymentForm, student_id: e.target.value })}
-                className="w-full p-2 border border-slate-200 rounded-xl text-xs"
-              >
-                {students.map((s) => (
-                  <option key={s.id} value={s.id}>{s.student_name}</option>
-                ))}
-              </select>
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-bold text-[#041E42] mb-1">Libellé de la facture / tranche</label>
-              <input
-                type="text"
-                required
-                value={paymentForm.title}
-                onChange={(e) => setPaymentForm({ ...paymentForm, title: e.target.value })}
-                className="w-full p-2 border border-slate-200 rounded-xl text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[#041E42] mb-1">Montant (TND)</label>
-              <input
-                type="number"
-                step="0.5"
-                min="1"
-                required
-                value={paymentForm.amount_due}
-                onChange={(e) => setPaymentForm({ ...paymentForm, amount_due: e.target.value })}
-                className="w-full p-2 border border-slate-200 rounded-xl text-xs"
-              />
-            </div>
-            <button className="py-2 px-4 bg-[#041E42] text-amber-400 rounded-xl text-xs font-extrabold cursor-pointer">
-              + Émettre Échéance
-            </button>
-          </form>
+          <form onSubmit={handleCreatePayment} className="bg-white/95 p-5 rounded-2xl border border-amber-400/40 shadow-sm grid sm:grid-cols-6 gap-3 items-end">
+  <div>
+    <label className="block text-xs font-bold text-[#041E42] mb-1">Élève</label>
+    <select
+      value={paymentForm.student_id}
+      onChange={(e) => setPaymentForm({ ...paymentForm, student_id: e.target.value })}
+      className="w-full p-2 border border-slate-200 rounded-xl text-xs"
+    >
+      {students.map((s) => (
+        <option key={s.id} value={s.id}>{s.student_name}</option>
+      ))}
+    </select>
+  </div>
+  <div className="sm:col-span-2">
+    <label className="block text-xs font-bold text-[#041E42] mb-1">Libellé de la facture / tranche</label>
+    <input
+      type="text"
+      required
+      value={paymentForm.title}
+      onChange={(e) => setPaymentForm({ ...paymentForm, title: e.target.value })}
+      className="w-full p-2 border border-slate-200 rounded-xl text-xs"
+    />
+  </div>
+  <div>
+    <label className="block text-xs font-bold text-[#041E42] mb-1">Montant (TND)</label>
+    <input
+      type="number"
+      step="0.5"
+      min="1"
+      required
+      value={paymentForm.amount_due}
+      onChange={(e) => setPaymentForm({ ...paymentForm, amount_due: e.target.value })}
+      className="w-full p-2 border border-slate-200 rounded-xl text-xs"
+    />
+  </div>
+  <div>
+    <label className="block text-xs font-bold text-[#041E42] mb-1">Date d'échéance</label>
+    <input
+      type="date"
+      required
+      value={paymentForm.due_date}
+      onChange={(e) => setPaymentForm({ ...paymentForm, due_date: e.target.value })}
+      className="w-full p-2 border border-slate-200 rounded-xl text-xs"
+    />
+  </div>
+  <button className="py-2 px-4 bg-[#041E42] text-amber-400 rounded-xl text-xs font-extrabold cursor-pointer">
+    + Émettre Échéance
+  </button>
+</form>
 
           <div className="bg-white/90 p-6 rounded-2xl border border-slate-200/80 shadow-sm overflow-x-auto">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
@@ -1645,17 +1672,17 @@ export default function SaasWorkspace({ section, user, highlightRequestUuid}) {
         <div className="space-y-6">
           {user.role === "admin" && (
             <form onSubmit={handleCreateUser} className="bg-white/95 p-5 rounded-2xl border border-amber-400/40 shadow-sm grid sm:grid-cols-5 gap-3 items-end">
-              <div>
-                <label className="block text-xs font-bold text-[#041E42] mb-1">Nom complet</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ex: Prof. Sami Gharbi"
-                  value={userForm.full_name}
-                  onChange={(e) => setUserForm({ ...userForm, full_name: e.target.value })}
-                  className="w-full p-2 border border-slate-200 rounded-xl text-xs"
-                />
-              </div>
+             {/* Dans l'en-tête de la carte Comptes Utilisateurs */}
+<div className="relative max-w-xs">
+  <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+  <input
+    type="text"
+    placeholder="Rechercher un compte..."
+    value={userSearch}
+    onChange={(e) => setUserSearch(e.target.value)}
+    className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 text-xs outline-none focus:border-amber-400"
+  />
+</div>
               <div>
                 <label className="block text-xs font-bold text-[#041E42] mb-1">Email</label>
                 <input
@@ -1721,45 +1748,132 @@ export default function SaasWorkspace({ section, user, highlightRequestUuid}) {
             </div>
 
             <div className="max-h-96 overflow-y-auto border border-slate-200 rounded-xl">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-[#041E42] text-amber-300 sticky top-0">
-                  <tr>
-                    <th className="p-3">Nom complet</th>
-                    <th className="p-3">Email</th>
-                    <th className="p-3">Profil RBAC</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {usersList
-                    .filter((u) => roleFilter === "ALL" || u.role === roleFilter)
-                    .map((u) => (
-                      <tr key={u.id} className="hover:bg-amber-50/40">
-                        <td className="p-3 font-bold text-[#041E42]">{u.full_name}</td>
-                        <td className="p-3 text-slate-600">{u.email}</td>
-                        <td className="p-3">
-                          {user.role === "admin" ? (
-                            <select
-                              value={u.role}
-                              onChange={(e) => handleChangeUserRole(u.id, e.target.value)}
-                              className="p-1.5 border border-slate-300 rounded-lg font-bold text-[#041E42] bg-white"
-                            >
-                              <option value="director">director</option>
-                              <option value="admin">admin</option>
-                              <option value="teacher">teacher</option>
-                              <option value="accountant">accountant</option>
-                              <option value="parent">parent</option>
-                              <option value="student">student</option>
-                            </select>
-                          ) : (
-                            <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">
-                              {u.role}
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
+            <table className="w-full text-xs text-left">
+  <thead className="bg-[#041E42] text-amber-300 sticky top-0">
+    <tr>
+      <th className="p-3">Nom complet</th>
+      <th className="p-3">Email</th>
+      <th className="p-3">Profil RBAC</th>
+      {canManageAdmin && <th className="p-3 text-right">Actions</th>}
+    </tr>
+  </thead>
+  <tbody className="divide-y divide-slate-200">
+    {usersList
+      .filter((u) => (roleFilter === "ALL" || u.role === roleFilter) && u.role !== "super_admin")
+      .filter((u) => {
+        const q = userSearch.trim().toLowerCase();
+        return !q || u.full_name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+      })
+      .map((u) => {
+        const isEditing = editingUserId === u.id;
+        const isSelf = u.id === user.id;
+        return (
+          <tr key={u.id} className="hover:bg-amber-50/40">
+            <td className="p-3 font-bold text-[#041E42]">
+              {isEditing ? (
+                <input
+                  type="text"
+                  value={editUserForm.full_name}
+                  onChange={(e) => setEditUserForm({ ...editUserForm, full_name: e.target.value })}
+                  className="p-1.5 border border-slate-300 rounded-lg text-xs w-full"
+                />
+              ) : (
+                <span>
+                  {u.full_name} {isSelf && <span className="text-[10px] text-amber-600">(Vous)</span>}
+                </span>
+              )}
+            </td>
+            <td className="p-3 text-slate-600">
+              {u.email}
+              {isEditing && (
+                <input
+                  type="password"
+                  placeholder="Nouveau mot de passe (optionnel, 10+ car.)"
+                  value={editUserForm.password}
+                  onChange={(e) => setEditUserForm({ ...editUserForm, password: e.target.value })}
+                  className="mt-1 p-1.5 border border-slate-300 rounded-lg text-xs w-full"
+                />
+              )}
+            </td>
+            <td className="p-3">
+              {canManageAdmin && !isSelf ? (
+                <select
+                  value={isEditing ? editUserForm.role : u.role}
+                  onChange={(e) =>
+                    isEditing
+                      ? setEditUserForm({ ...editUserForm, role: e.target.value })
+                      : handleChangeUserRole(u.id, e.target.value)
+                  }
+                  className="p-1.5 border border-slate-300 rounded-lg font-bold text-[#041E42] bg-white"
+                >
+                  <option value="director">director</option>
+                  <option value="admin">admin</option>
+                  <option value="teacher">teacher</option>
+                  <option value="accountant">accountant</option>
+                  <option value="parent">parent</option>
+                  <option value="student">student</option>
+                </select>
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">
+                  {u.role}
+                </span>
+              )}
+            </td>
+            {canManageAdmin && (
+              <td className="p-3 text-right space-x-2">
+                {isEditing ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveUserEdit(u.id)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
+                    >
+                      Enregistrer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingUserId(null)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                    >
+                      Annuler
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingUserId(u.id);
+                        setEditUserForm({ full_name: u.full_name, role: u.role, password: "" });
+                      }}
+                      title="Modifier l'utilisateur"
+                      className="p-1.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-[#041E42] cursor-pointer"
+                    >
+                      <Edit3 size={14} />
+                    </button>
+                    {!isSelf && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`Supprimer définitivement le compte de ${u.full_name} ?`)) {
+                            handleDeleteUser(u.id);
+                          }
+                        }}
+                        title="Supprimer l'utilisateur"
+                        className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </>
+                )}
+              </td>
+            )}
+          </tr>
+        );
+      })}
+  </tbody>
+</table>
             </div>
           </div>
         </div>

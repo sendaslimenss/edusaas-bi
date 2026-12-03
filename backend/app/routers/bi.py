@@ -1,3 +1,5 @@
+from fastapi import Depends
+from app.dependencies.subscription import require_ai_bi_feature
 import math
 import numpy as np
 import pandas as pd
@@ -932,7 +934,7 @@ def get_engagement_dashboard(
 # ==============================================================================
 # #9. EARLY WARNING SYSTEM (EWS) – DÉTECTION IA (ÉCHEC, ABANDON, IMPAYÉS)
 # ==============================================================================
-@router.get("/early-warning")
+@router.get("/early-warning", dependencies=[Depends(require_ai_bi_feature)])
 def get_early_warning_dashboard(
     level: str = Query(default="ALL"),
     current_user: dict = Depends(require_roles(EXEC_ROLES)),
@@ -1111,7 +1113,7 @@ def get_early_warning_dashboard(
 # ==============================================================================
 # #10. DASHBOARD STRATÉGIQUE – PRÉVISIONS SCIKIT-LEARN, SIMULATEUR & RECOMMANDATIONS
 # ==============================================================================
-@router.get("/strategic")
+@router.get("/strategic", dependencies=[Depends(require_ai_bi_feature)])
 def get_strategic_dashboard(
     current_user: dict = Depends(require_roles(EXEC_ROLES)),
     db: Session = Depends(get_db),
