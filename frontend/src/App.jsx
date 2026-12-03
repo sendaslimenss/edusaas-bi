@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 import {
   LayoutDashboard, DollarSign, BookOpen, Clock, ShieldAlert,
   Users, CreditCard, MessageSquare, PlusSquare, LogOut,
