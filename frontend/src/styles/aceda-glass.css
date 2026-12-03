@@ -102,9 +102,9 @@
   --glass-solid: rgba(11, 23, 56, 0.94);
   --glass-input-bg: rgba(4, 9, 22, 0.5);
   --glass-subtle: rgba(255, 255, 255, 0.05);
-  --glass-border: rgba(255, 255, 255, 0.11);
-  --glass-border-strong: rgba(255, 255, 255, 0.22);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --glass-border: rgba(15, 23, 42, 0.08);
+  --glass-border-strong: rgba(15, 23, 42, 0.14);
+  --glass-highlight: none;
   --glass-accent-border: rgba(34, 211, 238, 0.42);
 
   /* Alias v1 */
