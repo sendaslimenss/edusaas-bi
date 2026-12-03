@@ -484,7 +484,7 @@ export default function App() {
       </aside>
 
       {/* ZONE PRINCIPALE FROSTED GLASS (S'EMBOÎTE AVEC L'ONGLET INCURVÉ) */}
-      <main className="relative z-10 flex-1 min-w-0 bg-[#f8fafc]/98 backdrop-blur-2xl md:my-3 md:mr-3 md:rounded-3xl shadow-[0_20px_50px_rgba(2,12,27,0.45)] border border-white/90 p-5 sm:p-8 overflow-y-auto">
+      <main className="relative z-10 flex-1 min-w-0 bg-[#f8fafc]/98 backdrop-blur-2xl md:my-3 md:mr-3 md:rounded-3xl shadow-[0_20px_50px_rgba(2,12,27,0.45)] border border-slate-200/60 p-5 sm:p-8 overflow-y-auto">
           <Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Chargement du module...</div>}>
           {!dismissedProactiveWarning &&
             (user.role === "admin" || user.role === "director") &&

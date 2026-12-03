@@ -1308,7 +1308,7 @@ export default function BiDashboards({ activeTab }) {
                 </div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-white/10 border border-white/15">
+              <div className="p-4 rounded-2xl bg-white/10 border border-slate-200/40">
                 <div className="text-xs text-slate-300">Taux d'Occupation Salles</div>
                 <div className="text-2xl font-extrabold text-white mt-1">{simOccupancy}%</div>
                 <div
@@ -1322,7 +1322,7 @@ export default function BiDashboards({ activeTab }) {
                 </div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-white/10 border border-white/15">
+              <div className="p-4 rounded-2xl bg-white/10 border border-slate-200/40">
                 <div className="text-xs text-slate-300">Taux de Réussite Estimé</div>
                 <div className="text-2xl font-extrabold text-emerald-300 mt-1">{simPassRate}%</div>
                 <div className="text-xs text-slate-300 mt-1">
@@ -1330,7 +1330,7 @@ export default function BiDashboards({ activeTab }) {
                 </div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-white/10 border border-white/15">
+              <div className="p-4 rounded-2xl bg-white/10 border border-slate-200/40">
                 <div className="text-xs text-slate-300">Effectif Cible Rentrée</div>
                 <div className="text-2xl font-extrabold text-white mt-1">{simStudents} élèves</div>
                 <div className="text-xs text-slate-300 mt-1">
